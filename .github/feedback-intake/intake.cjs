@@ -169,12 +169,15 @@ __modules["rules"] = (() => {
 const exports = {};
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.FIXED_STAGE = exports.BUNDLE_STAGES = exports.isBundleNumber = exports.BUNDLE_LINE = exports.REPO_STATES = exports.DEFAULT_FEEDBACK_REPO = exports.FEEDBACK_REPO_OFF = exports.kindLabelOf = exports.versionLine = exports.ISSUE_KIND_WORD = exports.ISSUE_TITLE_HEAD = exports.canGoPublic = exports.FEEDBACK_CHIPS = exports.CLOSED_STATUSES = exports.ISSUE_URL_MAX = exports.LIMITS = exports.FEEDBACK_STATUSES = exports.FEEDBACK_KINDS = void 0;
+exports.FIXED_STAGE = exports.BUNDLE_STAGES = exports.isBundleNumber = exports.BUNDLE_LINE = exports.REPO_STATES = exports.DEFAULT_FEEDBACK_REPO = exports.FEEDBACK_REPO_OFF = exports.kindLabelOf = exports.versionLine = exports.ISSUE_KIND_WORD = exports.ISSUE_TITLE_HEAD = exports.ID_SEGMENT = exports.ID_ROUTE_STATIC = exports.ID_ROUTE_PARENTS = exports.INBOX_LABEL = exports.canGoPublic = exports.FEEDBACK_CHIPS = exports.CLOSED_STATUSES = exports.ISSUE_URL_MAX = exports.LIMITS = exports.FEEDBACK_STATUSES = exports.FEEDBACK_KINDS = void 0;
+exports.feedbackSteps = feedbackSteps;
+exports.nextFeedbackStatus = nextFeedbackStatus;
 exports.issueLabels = issueLabels;
 exports.cleanScreenPath = cleanScreenPath;
+exports.guideRepo = guideRepo;
 exports.issueTitle = issueTitle;
 exports.issueBody = issueBody;
-exports.isLedgerIssue = isLedgerIssue;
+exports.isInboxIssue = isInboxIssue;
 exports.issueKindOf = issueKindOf;
 exports.repoStateOf = repoStateOf;
 exports.securityReportUrl = securityReportUrl;
@@ -195,12 +198,25 @@ exports.CLOSED_STATUSES = ['DONE', 'REJECTED'];
 exports.FEEDBACK_CHIPS = ['RECEIVED', 'REVIEWING', 'GIT_REGISTERED', 'CLOSED'];
 const canGoPublic = (kind) => kind !== 'SECURITY';
 exports.canGoPublic = canGoPublic;
+function feedbackSteps(pub) {
+    return pub ? ['RECEIVED', 'REVIEWING', 'GIT_REGISTERED', 'DONE'] : ['RECEIVED', 'REVIEWING', 'DONE'];
+}
+function nextFeedbackStatus(status, pub) {
+    const steps = feedbackSteps(pub);
+    const i = steps.indexOf(status);
+    return i < 0 || i === steps.length - 1 ? null : steps[i + 1];
+}
+exports.INBOX_LABEL = '의견함';
 const KIND_LABEL = { BUG: 'bug', DEFECT: 'defect', FEATURE: 'feature' };
 function issueLabels(kind) {
     if (kind === 'SECURITY')
         return [];
-    return ['from-ledger', KIND_LABEL[kind]];
+    return [exports.INBOX_LABEL, KIND_LABEL[kind]];
 }
+exports.ID_ROUTE_PARENTS = ['assets', 'contracts', 'import', 'people', 'software'];
+exports.ID_ROUTE_STATIC = ['new', 'import', 'cloud', 'training-import'];
+exports.ID_SEGMENT = ':id';
+const ID_AT = new RegExp(`^/(${exports.ID_ROUTE_PARENTS.join('|')})/${exports.ID_SEGMENT}(?=/|$)`);
 function cleanScreenPath(raw) {
     if (!raw)
         return null;
@@ -208,34 +224,42 @@ function cleanScreenPath(raw) {
     if (!p.startsWith('/') || p.startsWith('//'))
         return null;
     p = p.replace(/^\/[a-z]{2}(?=\/|$)/, '') || '/';
-    if (!/^\/[A-Za-z0-9\-._~/%]*$/.test(p))
+    const seg = p.split('/');
+    if (exports.ID_ROUTE_PARENTS.includes(seg[1] ?? '') && seg[2] && !exports.ID_ROUTE_STATIC.includes(seg[2])) {
+        seg[2] = exports.ID_SEGMENT;
+        p = seg.join('/');
+    }
+    if (!/^\/[A-Za-z0-9\-._~/%]*$/.test(p.replace(ID_AT, '/$1')))
         return null;
     return p.slice(0, exports.LIMITS.screenPath);
+}
+function guideRepo(state, repo) {
+    return state === 'READY' && repo ? repo : null;
 }
 exports.ISSUE_TITLE_HEAD = '[의견]';
 function issueTitle(title) {
     return `${exports.ISSUE_TITLE_HEAD} ${title}`;
 }
 exports.ISSUE_KIND_WORD = { BUG: '버그', DEFECT: '결함', FEATURE: '기능 요청' };
-const versionLine = (version) => `— K-ITAM 판 v${version}`;
+const versionLine = (version) => `— K-ITAM 버전 v${version}`;
 exports.versionLine = versionLine;
 function issueBody(i) {
-    const parts = [`## 종류\n${exports.ISSUE_KIND_WORD[i.kind]}`];
+    const parts = [`## 구분\n${exports.ISSUE_KIND_WORD[i.kind]}`];
     if (i.screenPath)
-        parts.push(`## 화면\n${i.screenPath}`);
-    parts.push(`## 무엇이 일어났는지\n${i.happened.trim()}`);
+        parts.push(`## 발생 화면\n${i.screenPath}`);
+    parts.push(`## 현상\n${i.happened.trim()}`);
     const expected = i.expected?.trim();
     if (expected)
-        parts.push(`## 어떻게 되어야 하는지\n${expected}`);
+        parts.push(`## 기대 결과\n${expected}`);
     parts.push((0, exports.versionLine)(i.version));
     return parts.join('\n\n');
 }
-function isLedgerIssue(title, body) {
+function isInboxIssue(title, body) {
     return title.trimStart().startsWith(exports.ISSUE_TITLE_HEAD)
-        && /(?:^|\n)— K-ITAM 판 v\d{1,4}\.\d{1,4}\.\d{1,4}\s*(?:\n+묶음:\s*#\d{1,9}\s*)?$/.test(body);
+        && /(?:^|\n)— K-ITAM (?:버전|판) v\d{1,4}\.\d{1,4}\.\d{1,4}\s*(?:\n+묶음:\s*#\d{1,9}\s*)?$/.test(body);
 }
 function issueKindOf(body) {
-    const m = /^#{2,3} 종류[ \t]*\r?\n(?:[ \t]*\r?\n)*([^\r\n]*)/m.exec(body);
+    const m = /^#{2,3} (?:구분|종류)[ \t]*\r?\n(?:[ \t]*\r?\n)*([^\r\n]*)/m.exec(body);
     if (!m)
         return null;
     const word = m[1].trim();
@@ -327,6 +351,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.suggestComment = exports.stageComment = exports.LABEL_DEFS = exports.BUNDLE = exports.ISOLATED = void 0;
 exports.toIssue = toIssue;
 exports.labelsFor = labelsFor;
+exports.ensureLabels = ensureLabels;
 exports.handle = handle;
 exports.githubApi = githubApi;
 exports.main = main;
@@ -341,7 +366,7 @@ exports.LABEL_DEFS = [
     { name: '검토 중', color: '1d76db', description: '묶음의 단계 — 보고 있다' },
     { name: '개발 중', color: '0e8a16', description: '묶음의 단계 — 고치고 있다' },
     { name: '하지 않음', color: 'cfd3d7', description: '묶음의 단계 — 하지 않는다(까닭은 묶음 본문에)' },
-    { name: 'from-ledger', color: 'ededed', description: '설치본의 의견함에서 온 제보(13-71)' },
+    { name: rules_1.INBOX_LABEL, color: 'ededed', description: '설치본의 의견함에서 온 제보(13-71 · 13-154)', renamedFrom: 'from-ledger' },
     { name: 'bug', color: 'd73a4a', description: '버그' },
     { name: 'defect', color: 'e99695', description: '결함' },
     { name: 'feature', color: 'a2eeef', description: '기능 요청' },
@@ -377,8 +402,8 @@ function labelsFor(issue, isolated) {
     const want = [];
     if (isolated)
         want.push(exports.ISOLATED);
-    if ((0, rules_1.isLedgerIssue)(issue.title, issue.body))
-        want.push('from-ledger');
+    if ((0, rules_1.isInboxIssue)(issue.title, issue.body))
+        want.push(rules_1.INBOX_LABEL);
     const kind = isolated ? null : (0, rules_1.issueKindOf)(issue.body);
     if (kind)
         want.push((0, rules_1.kindLabelOf)(kind));
@@ -436,12 +461,19 @@ async function onClosed(issue, api) {
             await api.close(sub.number);
     }
 }
-async function handle(event, payload, api) {
-    if (event === 'workflow_dispatch') {
-        for (const def of exports.LABEL_DEFS)
-            await api.ensureLabel(def);
-        return;
+async function ensureLabels(api) {
+    for (const { renamedFrom, ...def } of exports.LABEL_DEFS) {
+        if (await api.hasLabel(def.name))
+            continue;
+        if (renamedFrom && (await api.hasLabel(renamedFrom)))
+            await api.renameLabel(renamedFrom, def);
+        else
+            await api.createLabel(def);
     }
+}
+async function handle(event, payload, api) {
+    if (event === 'workflow_dispatch')
+        return ensureLabels(api);
     if (event !== 'issues' || !isObj(payload))
         return;
     const issue = toIssue(payload.issue);
@@ -466,7 +498,7 @@ function githubApi(repo, token) {
             method,
             headers: {
                 accept: 'application/vnd.github+json',
-                'x-github-api-version': '2022-11-28',
+                'x-github-api-version': '2026-03-10',
                 authorization: `Bearer ${token}`,
                 'user-agent': 'k-itam-feedback-intake',
                 ...(body === undefined ? {} : { 'content-type': 'application/json' }),
@@ -507,10 +539,10 @@ function githubApi(repo, token) {
             const r = await call('GET', `/search/issues?q=${encodeURIComponent(q)}&per_page=5`);
             return isObj(r) ? issues(r.items) : [];
         },
-        ensureLabel: async (def) => {
-            if ((await call('GET', `/repos/${repo}/labels/${encodeURIComponent(def.name)}`)) !== null)
-                return;
-            await call('POST', `/repos/${repo}/labels`, def);
+        hasLabel: async (name) => (await call('GET', `/repos/${repo}/labels/${encodeURIComponent(name)}`)) !== null,
+        createLabel: async (def) => { await call('POST', `/repos/${repo}/labels`, def); },
+        renameLabel: async (from, def) => {
+            await call('PATCH', `/repos/${repo}/labels/${encodeURIComponent(from)}`, { new_name: def.name, color: def.color, description: def.description });
         },
     };
 }
